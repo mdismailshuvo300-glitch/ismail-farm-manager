@@ -36,7 +36,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.data.local.BirdType
+import com.example.data.model.BirdType
 import com.example.i18n.LocalStrings
 import kotlin.math.max
 

@@ -4,17 +4,23 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Egg
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Menu
@@ -22,6 +28,7 @@ import androidx.compose.material.icons.filled.Pets
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -31,6 +38,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -42,8 +50,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,7 +61,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -62,10 +74,12 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.example.data.local.IsmailFarmDatabase
-import com.example.data.local.UserEntity
+import com.example.data.model.UserProfile
 import com.example.data.preferences.AppPreferences
 import com.example.data.preferences.UserPreferencesRepository
+import com.example.data.remote.attemptAutoSignIn
+import com.example.data.remote.onGoogleSignInClicked
+import com.example.data.remote.signOutWithCleanup
 import com.example.data.repository.AuthRepository
 import com.example.data.repository.FarmRepository
 import com.example.i18n.AppLanguage
@@ -92,6 +106,7 @@ import com.example.ui.theme.IsmailFarmTheme
 import com.example.util.NotificationHelper
 import com.example.viewmodel.AuthViewModel
 import com.example.viewmodel.FarmViewModel
+import com.google.firebase.firestore.FirebaseFirestore
 
 private object Routes {
     const val HOME = "home"
@@ -120,13 +135,17 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun IsmailFarmRoot() {
+    val context = LocalContext.current
+    val credentialManager = remember { CredentialManager.create(context) }
+    val scope = rememberCoroutineScope()
+
     val authViewModel: AuthViewModel = viewModel(
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val db = IsmailFarmDatabase.getInstance(app)
+                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
                 val prefs = UserPreferencesRepository(app)
-                AuthViewModel(AuthRepository(db, prefs), prefs)
+                AuthViewModel(AuthRepository(db), prefs)
             }
         }
     )
@@ -136,29 +155,130 @@ fun IsmailFarmRoot() {
     val lang = authState.preferences.language
     val strings = if (lang == AppLanguage.BENGALI) BengaliStrings else EnglishStrings
 
+    LaunchedEffect(Unit) {
+        attemptAutoSignIn(
+            context = context,
+            credentialManager = credentialManager,
+            onAuthSuccess = { authViewModel.setAuthenticating(false) },
+            onUnauthenticated = { authViewModel.setAuthenticating(false) },
+            scope = scope
+        )
+    }
+
+    LaunchedEffect(authState.firebaseUser?.uid) {
+        val fbUser = authState.firebaseUser
+        if (fbUser != null) {
+            authViewModel.ensureProfileFor(fbUser)
+        }
+    }
+
+    val signOutAction: () -> Unit = {
+        signOutWithCleanup(
+            credentialManager = credentialManager,
+            scope = scope
+        )
+    }
+
     CompositionLocalProvider(LocalStrings provides strings) {
         IsmailFarmTheme(isBengali = lang == AppLanguage.BENGALI) {
-            if (!authState.isReady) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+            val fbUser = authState.firebaseUser
+            val profile = authState.currentUser
+
+            when {
+                !authState.isReady -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
                 }
-            } else if (authState.currentUser == null) {
-                AuthScreen(
-                    uiState = authState,
-                    onLoginWithPhone = authViewModel::loginWithPhone,
-                    onRegisterWithPhone = authViewModel::registerWithPhone,
-                    onClearFeedback = authViewModel::clearFeedback,
-                    onSwitchLanguage = authViewModel::setLanguage
-                )
-            } else {
-                val user = authState.currentUser!!
-                key(user.id) {
-                    AuthenticatedFarmApp(
-                        user = user,
-                        preferences = authState.preferences,
-                        allUsers = allUsers,
-                        authViewModel = authViewModel
+                fbUser == null -> {
+                    AuthScreen(
+                        uiState = authState,
+                        onGoogleSignInClick = {
+                            authViewModel.setAuthenticating(true)
+                            onGoogleSignInClicked(
+                                context = context,
+                                credentialManager = credentialManager,
+                                onAuthSuccess = { authViewModel.setAuthenticating(false) },
+                                onAuthError = { msg -> authViewModel.setAuthError(msg) },
+                                scope = scope,
+                                onAuthCancelled = { authViewModel.setAuthenticating(false) }
+                            )
+                        },
+                        onSwitchLanguage = authViewModel::setLanguage
                     )
+                }
+                profile == null -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        CircularProgressIndicator()
+                        Spacer(Modifier.height(14.dp))
+                        Text(strings.loadingProfile, style = MaterialTheme.typography.bodyMedium)
+                        if (!authState.errorMessage.isNullOrBlank()) {
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                text = authState.errorMessage!!,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(onClick = { authViewModel.ensureProfileFor(fbUser) }) {
+                                    Text(strings.confirm)
+                                }
+                                OutlinedButton(onClick = signOutAction) {
+                                    Text(strings.logout)
+                                }
+                            }
+                        }
+                    }
+                }
+                !profile.active -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp)
+                            .widthIn(max = 460.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Block,
+                            contentDescription = strings.accountDisabled,
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = strings.accountDisabled,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        OutlinedButton(
+                            onClick = signOutAction,
+                            modifier = Modifier.testTag("disabled_sign_out_btn")
+                        ) {
+                            Text(strings.logout)
+                        }
+                    }
+                }
+                else -> {
+                    key(profile.userId) {
+                        AuthenticatedFarmApp(
+                            user = profile,
+                            isVerifiedAdmin = authState.isVerifiedAdmin,
+                            preferences = authState.preferences,
+                            allUsers = allUsers,
+                            authViewModel = authViewModel,
+                            onSignOut = signOutAction
+                        )
+                    }
                 }
             }
         }
@@ -174,23 +294,30 @@ private data class NavTab(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AuthenticatedFarmApp(
-    user: UserEntity,
+    user: UserProfile,
+    isVerifiedAdmin: Boolean,
     preferences: AppPreferences,
-    allUsers: List<UserEntity>,
-    authViewModel: AuthViewModel
+    allUsers: List<UserProfile>,
+    authViewModel: AuthViewModel,
+    onSignOut: () -> Unit
 ) {
     val s = LocalStrings.current
     val context = LocalContext.current
-    val authState by authViewModel.uiState.collectAsStateWithLifecycle()
 
     val farmViewModel: FarmViewModel = viewModel(
-        key = "farm_${user.id}",
+        key = "farm_${user.userId}",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val db = IsmailFarmDatabase.getInstance(app)
+                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
                 val prefs = UserPreferencesRepository(app)
-                FarmViewModel(user.id, db, FarmRepository(db), prefs, app)
+                FarmViewModel(
+                    userId = user.userId,
+                    repository = FarmRepository(db),
+                    authRepository = AuthRepository(db),
+                    prefsRepository = prefs,
+                    appContext = app
+                )
             }
         }
     )
@@ -204,15 +331,23 @@ private fun AuthenticatedFarmApp(
     var quickNewSale by remember { mutableStateOf(false) }
     var quickUseFeed by remember { mutableStateOf(false) }
     var quickAddExpense by remember { mutableStateOf(false) }
-    var eggsFeedInitialTab by remember { mutableStateOf(0) }
+    var eggsFeedInitialTab by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(user.id) {
+    LaunchedEffect(user.userId) {
         farmViewModel.evaluateAlerts(
             context = context,
             strings = s,
             lowFeedThresholdKg = preferences.lowFeedThresholdKg,
             postSystemNotifications = false
         )
+    }
+
+    LaunchedEffect(farmState.syncError) {
+        val err = farmState.syncError
+        if (!err.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(err)
+            farmViewModel.clearSyncError()
+        }
     }
 
     val topTabs = listOf(
@@ -374,13 +509,16 @@ private fun AuthenticatedFarmApp(
                     composable(Routes.MORE) {
                         MoreMenuScreen(
                             user = user,
+                            isVerifiedAdmin = isVerifiedAdmin,
                             unreadNotifications = farmState.unreadNotificationsCount,
                             onOpenMedicine = { navController.navigate(Routes.MEDICINE) },
                             onOpenReports = { navController.navigate(Routes.REPORTS) },
                             onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
-                            onOpenAdmin = { navController.navigate(Routes.ADMIN) },
+                            onOpenAdmin = {
+                                if (isVerifiedAdmin) navController.navigate(Routes.ADMIN)
+                            },
                             onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                            onLogout = authViewModel::logout
+                            onLogout = onSignOut
                         )
                     }
                     composable(Routes.MEDICINE) {
@@ -416,15 +554,18 @@ private fun AuthenticatedFarmApp(
                         )
                     }
                     composable(Routes.ADMIN) {
-                        AdminDashboardScreen(
-                            currentUser = user,
-                            allUsers = allUsers,
-                            summaries = authState.adminSummaries,
-                            onRefreshSummaries = authViewModel::refreshAdminSummaries,
-                            onToggleActive = { targetId -> authViewModel.toggleUserActive(user.id, targetId, allUsers) },
-                            onToggleRole = { targetId -> authViewModel.toggleUserRole(user.id, targetId, allUsers) },
-                            onDeleteUser = { targetId -> authViewModel.deleteUser(user.id, targetId) }
-                        )
+                        if (isVerifiedAdmin) {
+                            AdminDashboardScreen(
+                                currentUser = user,
+                                allUsers = allUsers,
+                                onToggleActive = { targetId, newActive ->
+                                    authViewModel.toggleUserActive(targetId, newActive)
+                                },
+                                onDeleteUser = { targetId ->
+                                    authViewModel.deleteUser(targetId)
+                                }
+                            )
+                        }
                     }
                     composable(Routes.SETTINGS) {
                         SettingsScreen(
@@ -434,15 +575,12 @@ private fun AuthenticatedFarmApp(
                             snackbarHostState = snackbarHostState,
                             onChangeLanguage = authViewModel::setLanguage,
                             onUpdateProfile = { name, phone, fName, logo ->
-                                authViewModel.updateProfile(user.id, name, phone, fName, logo)
+                                authViewModel.updateProfile(user.userId, name, phone, fName, logo)
                             },
-                            onChangePassword = { curr, newP, conf, cb ->
-                                authViewModel.changePassword(user.id, curr, newP, conf, cb)
+                            onUpdatePrivacy = { mask, notifs, threshold ->
+                                authViewModel.updatePrivacyAndPrefs(mask, notifs, threshold)
                             },
-                            onUpdatePrivacy = { mask, reqLogin, notifs, threshold ->
-                                authViewModel.updatePrivacyAndPrefs(mask, reqLogin, notifs, threshold)
-                            },
-                            onSaveLocalSnapshot = farmViewModel::saveLocalSnapshot,
+                            onRecordSyncTimestamp = farmViewModel::recordSyncTimestamp,
                             onExportBackupJson = { farmViewModel.exportBackupJson(user.farmName) },
                             onRestoreBackupJson = farmViewModel::restoreBackupJson,
                             onClearAllFarmData = farmViewModel::clearAllFarmData

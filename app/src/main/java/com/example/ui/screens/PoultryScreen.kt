@@ -45,9 +45,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.example.data.local.BirdType
-import com.example.data.local.PoultryEventEntity
-import com.example.data.local.PoultryEventType
+import com.example.data.model.BirdType
+import com.example.data.model.PoultryEvent
+import com.example.data.model.PoultryEventType
 import com.example.i18n.LocalStrings
 import com.example.ui.components.BirdTypeSelector
 import com.example.ui.components.EmptyStateCard
@@ -62,14 +62,14 @@ import com.example.viewmodel.FarmUiState
 fun PoultryScreen(
     uiState: FarmUiState,
     onAddEvent: (BirdType, PoultryEventType, Int, Double, String, String) -> Unit,
-    onDeleteEvent: (Long) -> Unit
+    onDeleteEvent: (String) -> Unit
 ) {
     val s = LocalStrings.current
     var filterBird by remember { mutableStateOf<BirdType?>(null) }
     var dialogType by remember { mutableStateOf<PoultryEventType?>(null) }
 
     val filteredEvents = remember(uiState.poultryEvents, filterBird) {
-        if (filterBird == null) uiState.poultryEvents else uiState.poultryEvents.filter { it.birdType == filterBird }
+        if (filterBird == null) uiState.poultryEvents else uiState.poultryEvents.filter { it.parsedBirdType == filterBird }
     }
 
     Scaffold(
@@ -194,20 +194,20 @@ fun PoultryScreen(
 }
 
 @Composable
-private fun PoultryEventRow(event: PoultryEventEntity, onDelete: () -> Unit) {
+private fun PoultryEventRow(event: PoultryEvent, onDelete: () -> Unit) {
     val s = LocalStrings.current
-    val birdLabel = if (event.birdType == BirdType.CHICKEN) s.chickens else s.ducks
-    val typeLabel = when (event.eventType) {
+    val birdLabel = if (event.parsedBirdType == BirdType.CHICKEN) s.chickens else s.ducks
+    val typeLabel = when (event.parsedEventType) {
         PoultryEventType.PURCHASE -> s.purchase
         PoultryEventType.DEATH_LOSS -> s.deathLoss
         PoultryEventType.SALE -> s.sold
     }
-    val deltaColor = when (event.eventType) {
+    val deltaColor = when (event.parsedEventType) {
         PoultryEventType.PURCHASE -> ProfitGreen
         PoultryEventType.DEATH_LOSS -> LossRed
         PoultryEventType.SALE -> MaterialTheme.colorScheme.secondary
     }
-    val sign = if (event.eventType == PoultryEventType.PURCHASE) "+" else "-"
+    val sign = if (event.parsedEventType == PoultryEventType.PURCHASE) "+" else "-"
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -246,7 +246,7 @@ private fun PoultryEventRow(event: PoultryEventEntity, onDelete: () -> Unit) {
                     )
                 }
                 Text(
-                    text = Formatters.formatDate(event.timestamp),
+                    text = Formatters.formatDate(event.eventTimestampMs),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

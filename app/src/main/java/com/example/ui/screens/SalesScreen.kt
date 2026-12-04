@@ -44,8 +44,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.example.data.local.SaleItemType
-import com.example.data.local.SaleRecordEntity
+import com.example.data.model.SaleItemType
+import com.example.data.model.SaleRecord
 import com.example.i18n.LocalStrings
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.FarmKpiCard
@@ -60,14 +60,14 @@ fun SalesScreen(
     uiState: FarmUiState,
     maskBalances: Boolean,
     onAddSale: (SaleItemType, String, String, Int, Double, Double, String) -> Unit,
-    onCollectDue: (Long, Double) -> Unit,
-    onDeleteSale: (Long) -> Unit
+    onCollectDue: (String, Double) -> Unit,
+    onDeleteSale: (String) -> Unit
 ) {
     val s = LocalStrings.current
     var showDueOnly by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var showNewSaleDialog by remember { mutableStateOf(false) }
-    var collectDueSale by remember { mutableStateOf<SaleRecordEntity?>(null) }
+    var collectDueSale by remember { mutableStateOf<SaleRecord?>(null) }
 
     val filteredSales = remember(uiState.sales, showDueOnly, query) {
         uiState.sales.filter { sale ->
@@ -187,13 +187,13 @@ fun SalesScreen(
 
 @Composable
 private fun SaleRecordRow(
-    sale: SaleRecordEntity,
+    sale: SaleRecord,
     maskBalances: Boolean,
     onCollectDue: () -> Unit,
     onDelete: () -> Unit
 ) {
     val s = LocalStrings.current
-    val itemLabel = when (sale.itemType) {
+    val itemLabel = when (sale.parsedItemType) {
         SaleItemType.CHICKEN_EGG -> s.chickenEggs
         SaleItemType.DUCK_EGG -> s.duckEggs
         SaleItemType.CHICKEN -> s.chickens
@@ -230,7 +230,7 @@ private fun SaleRecordRow(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "${Formatters.formatDate(sale.timestamp)} • ${s.amountPaid}: ${Formatters.formatTaka(sale.paidAmount, maskBalances)}",
+                    text = "${Formatters.formatDate(sale.eventTimestampMs)} • ${s.amountPaid}: ${Formatters.formatTaka(sale.paidAmount, maskBalances)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -389,7 +389,7 @@ fun NewSaleDialog(
 
 @Composable
 private fun CollectDueDialog(
-    sale: SaleRecordEntity,
+    sale: SaleRecord,
     onDismiss: () -> Unit,
     onConfirm: (Double) -> Unit
 ) {

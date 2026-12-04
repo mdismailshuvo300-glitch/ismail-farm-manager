@@ -47,9 +47,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.example.data.local.BirdType
-import com.example.data.local.MedicineRecordType
-import com.example.data.local.MedicineVaccineEntity
+import com.example.data.model.BirdType
+import com.example.data.model.MedicineRecordType
+import com.example.data.model.MedicineVaccine
 import com.example.i18n.LocalStrings
 import com.example.ui.components.BirdTypeSelector
 import com.example.ui.components.EmptyStateCard
@@ -64,18 +64,18 @@ import com.example.viewmodel.FarmUiState
 fun MedicineScreen(
     uiState: FarmUiState,
     onAddRecord: (MedicineRecordType, String, BirdType, Double, Long?, String) -> Unit,
-    onToggleCompleted: (Long, Boolean) -> Unit,
-    onDeleteRecord: (Long) -> Unit
+    onToggleCompleted: (String, Boolean) -> Unit,
+    onDeleteRecord: (String) -> Unit
 ) {
     val s = LocalStrings.current
     var dialogType by remember { mutableStateOf<MedicineRecordType?>(null) }
     var filterType by remember { mutableStateOf<MedicineRecordType?>(null) }
 
     val filtered = remember(uiState.medicineRecords, filterType) {
-        if (filterType == null) uiState.medicineRecords else uiState.medicineRecords.filter { it.recordType == filterType }
+        if (filterType == null) uiState.medicineRecords else uiState.medicineRecords.filter { it.parsedRecordType == filterType }
     }
     val upcomingVaccines = remember(uiState.medicineRecords) {
-        uiState.medicineRecords.filter { it.recordType == MedicineRecordType.VACCINATION && !it.isCompleted }
+        uiState.medicineRecords.filter { it.parsedRecordType == MedicineRecordType.VACCINATION && !it.completed }
     }
 
     Scaffold(
@@ -152,7 +152,7 @@ fun MedicineScreen(
                 items(filtered, key = { it.id }) { item ->
                     MedicineRecordRow(
                         item = item,
-                        onToggleCompleted = { onToggleCompleted(item.id, !item.isCompleted) },
+                        onToggleCompleted = { onToggleCompleted(item.id, !item.completed) },
                         onDelete = { onDeleteRecord(item.id) }
                     )
                 }
@@ -174,13 +174,13 @@ fun MedicineScreen(
 
 @Composable
 private fun MedicineRecordRow(
-    item: MedicineVaccineEntity,
+    item: MedicineVaccine,
     onToggleCompleted: () -> Unit,
     onDelete: () -> Unit
 ) {
     val s = LocalStrings.current
-    val birdLabel = if (item.targetBirdType == BirdType.CHICKEN) s.chickens else s.ducks
-    val typeLabel = when (item.recordType) {
+    val birdLabel = if (item.parsedTargetBirdType == BirdType.CHICKEN) s.chickens else s.ducks
+    val typeLabel = when (item.parsedRecordType) {
         MedicineRecordType.PURCHASE -> s.addMedicinePurchase
         MedicineRecordType.VACCINATION -> s.scheduleVaccine
         MedicineRecordType.TREATMENT -> s.recordTreatment
@@ -190,7 +190,7 @@ private fun MedicineRecordRow(
         Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Icon(
-                    imageVector = if (item.recordType == MedicineRecordType.VACCINATION) Icons.Default.Vaccines else Icons.Default.MedicalServices,
+                    imageVector = if (item.parsedRecordType == MedicineRecordType.VACCINATION) Icons.Default.Vaccines else Icons.Default.MedicalServices,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary
                 )
@@ -223,12 +223,12 @@ private fun MedicineRecordRow(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val dateTxt = item.scheduledDate?.let { "${s.scheduledDate}: ${Formatters.formatDate(it)}" }
-                    ?: Formatters.formatDate(item.timestamp)
+                val dateTxt = item.scheduledDateMs?.let { "${s.scheduledDate}: ${Formatters.formatDate(it)}" }
+                    ?: Formatters.formatDate(item.eventTimestampMs)
                 Text(dateTxt, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
-                if (item.recordType != MedicineRecordType.PURCHASE) {
-                    if (item.isCompleted) {
+                if (item.parsedRecordType != MedicineRecordType.PURCHASE) {
+                    if (item.completed) {
                         Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.small) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),

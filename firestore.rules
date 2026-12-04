@@ -1,0 +1,415 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all reads and writes unless explicitly granted below.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL PRIMITIVES ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Bootstrapped exclusive Admin check (requires verified Google account email).
+    function isAdmin() {
+      return isSignedIn() &&
+             request.auth.token.email == 'mdisnailshuvo80@gmail.com' &&
+             request.auth.token.email_verified == true;
+    }
+
+    function isBirdType(v) {
+      return v == 'CHICKEN' || v == 'DUCK';
+    }
+
+    function isValidTimestampsOnCreate(data) {
+      return data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTimestampsOnUpdate(data) {
+      return data.createdAt == existing().createdAt &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- ENTITY VALIDATION BLUEPRINTS ---
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+             data.email is string && data.email.size() <= 160 &&
+             data.phone is string && data.phone.size() <= 30 &&
+             data.farmName is string && data.farmName.size() >= 1 && data.farmName.size() <= 120 &&
+             (!('farmLogoPath' in data) || (data.farmLogoPath is string && data.farmLogoPath.size() <= 500)) &&
+             (data.role == 'ADMIN' || data.role == 'FARMER') &&
+             data.active is bool &&
+             data.summaryTotalChickens is int && data.summaryTotalChickens >= 0 && data.summaryTotalChickens <= 10000000 &&
+             data.summaryTotalDucks is int && data.summaryTotalDucks >= 0 && data.summaryTotalDucks <= 10000000 &&
+             data.summaryTotalSalesBdt is number && data.summaryTotalSalesBdt >= 0 && data.summaryTotalSalesBdt <= 1000000000;
+    }
+
+    function isValidPoultryEvent(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             isBirdType(data.birdType) &&
+             (data.eventType == 'PURCHASE' || data.eventType == 'DEATH_LOSS' || data.eventType == 'SALE') &&
+             data.quantity is int && data.quantity >= 1 && data.quantity <= 1000000 &&
+             data.unitCost is number && data.unitCost >= 0 && data.unitCost <= 1000000 &&
+             data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 100000000 &&
+             data.breedOrBatch is string && data.breedOrBatch.size() <= 120 &&
+             data.notes is string && data.notes.size() <= 400 &&
+             data.eventTimestampMs is int && data.eventTimestampMs >= 0;
+    }
+
+    function isValidEggRecord(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             isBirdType(data.birdType) &&
+             data.goodCount is int && data.goodCount >= 0 && data.goodCount <= 1000000 &&
+             data.damagedCount is int && data.damagedCount >= 0 && data.damagedCount <= 1000000 &&
+             (data.goodCount + data.damagedCount) >= 1 &&
+             data.notes is string && data.notes.size() <= 400 &&
+             data.eventTimestampMs is int && data.eventTimestampMs >= 0;
+    }
+
+    function isValidFeedStock(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.feedName is string && data.feedName.size() >= 1 && data.feedName.size() <= 120 &&
+             data.remainingKg is number && data.remainingKg >= 0 && data.remainingKg <= 10000000 &&
+             data.lastPricePerKg is number && data.lastPricePerKg >= 0 && data.lastPricePerKg <= 1000000 &&
+             data.eventTimestampMs is int && data.eventTimestampMs >= 0;
+    }
+
+    function isValidFeedLog(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.feedStockId is string && data.feedStockId.size() <= 128 &&
+             data.feedName is string && data.feedName.size() >= 1 && data.feedName.size() <= 120 &&
+             (data.actionType == 'PURCHASE' || data.actionType == 'USAGE') &&
+             data.quantityKg is number && data.quantityKg > 0 && data.quantityKg <= 10000000 &&
+             data.unitPrice is number && data.unitPrice >= 0 && data.unitPrice <= 1000000 &&
+             data.totalCost is number && data.totalCost >= 0 && data.totalCost <= 100000000 &&
+             isBirdType(data.birdType) &&
+             data.supplierOrNotes is string && data.supplierOrNotes.size() <= 400 &&
+             data.eventTimestampMs is int && data.eventTimestampMs >= 0;
+    }
+
+    function isValidMedicineVaccine(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             (data.recordType == 'PURCHASE' || data.recordType == 'VACCINATION' || data.recordType == 'TREATMENT') &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 150 &&
+             isBirdType(data.targetBirdType) &&
+             data.cost is number && data.cost >= 0 && data.cost <= 100000000 &&
+             (!('scheduledDateMs' in data) || (data.scheduledDateMs is int && data.scheduledDateMs >= 0)) &&
+             data.completed is bool &&
+             data.dosageOrNotes is string && data.dosageOrNotes.size() <= 400 &&
+             data.eventTimestampMs is int && data.eventTimestampMs >= 0;
+    }
+
+    function isValidSaleRecord(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             (data.itemType == 'CHICKEN_EGG' || data.itemType == 'DUCK_EGG' || data.itemType == 'CHICKEN' || data.itemType == 'DUCK') &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+             data.customerPhone is string && data.customerPhone.size() <= 30 &&
+             data.quantity is int && data.quantity >= 1 && data.quantity <= 1000000 &&
+             data.unitPrice is number && data.unitPrice >= 0 && data.unitPrice <= 1000000 &&
+             data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 100000000 &&
+             data.paidAmount is number && data.paidAmount >= 0 && data.paidAmount <= data.totalAmount &&
+             data.dueAmount is number && data.dueAmount >= 0 && data.dueAmount <= data.totalAmount &&
+             data.notes is string && data.notes.size() <= 400 &&
+             data.eventTimestampMs is int && data.eventTimestampMs >= 0;
+    }
+
+    function isValidFinanceRecord(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.income is bool &&
+             (data.category == 'FEED' || data.category == 'MEDICINE' || data.category == 'SALARY' || data.category == 'POULTRY_PURCHASE' || data.category == 'OTHER') &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             data.amount is number && data.amount > 0 && data.amount <= 100000000 &&
+             data.notes is string && data.notes.size() <= 400 &&
+             data.eventTimestampMs is int && data.eventTimestampMs >= 0;
+    }
+
+    function isValidFarmNotification(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             (data.type == 'EGG_REMINDER' || data.type == 'LOW_FEED' || data.type == 'MEDICINE' || data.type == 'VACCINATION' || data.type == 'DUE_PAYMENT') &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             data.message is string && data.message.size() >= 1 && data.message.size() <= 400 &&
+             data.read is bool &&
+             data.eventTimestampMs is int && data.eventTimestampMs >= 0;
+    }
+
+    // --- USER PROFILES & SUBCOLLECTIONS ---
+    match /users/{userId} {
+      // PII Protection: only account owner or verified single Admin can read profile
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      // Only verified Admin can list all farmer profiles for Admin Dashboard
+      allow list: if isAdmin();
+
+      // Registration: only verified mdisnailshuvo80@gmail.com gets ADMIN; all others strictly FARMER + active=true
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isOwner(userId) &&
+                       incoming().userId == userId &&
+                       incoming().keys().hasAll([
+                         'userId', 'fullName', 'email', 'phone', 'farmName',
+                         'role', 'active', 'summaryTotalChickens', 'summaryTotalDucks',
+                         'summaryTotalSalesBdt', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'fullName', 'email', 'phone', 'farmName', 'farmLogoPath',
+                         'role', 'active', 'summaryTotalChickens', 'summaryTotalDucks',
+                         'summaryTotalSalesBdt', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidTimestampsOnCreate(incoming()) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().active == true &&
+                       ((isAdmin() && incoming().role == 'ADMIN') || (!isAdmin() && incoming().role == 'FARMER'));
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       isValidTimestampsOnUpdate(incoming()) &&
+                       (
+                         // Action 1: Owner updates own profile or farm summary counters (role & active immutable by owner)
+                         (isOwner(userId) &&
+                          incoming().role == existing().role &&
+                          incoming().active == existing().active &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'fullName', 'email', 'phone', 'farmName', 'farmLogoPath',
+                            'summaryTotalChickens', 'summaryTotalDucks', 'summaryTotalSalesBdt', 'updatedAt'
+                          ])) ||
+                         // Action 2: Exclusive Admin toggles active status on another farmer (cannot promote anyone to ADMIN)
+                         (isAdmin() &&
+                          request.auth.uid != userId &&
+                          incoming().role == 'FARMER' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt']))
+                       );
+
+      // Only Admin can delete another farmer's account doc (never self)
+      allow delete: if isAdmin() && isValidId(userId) && request.auth.uid != userId;
+
+      match /poultryEvents/{eventId} {
+        allow get: if isSignedIn() && isValidId(eventId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin());
+        allow create: if isSignedIn() && isValidId(eventId) && isOwner(userId) &&
+                         incoming().userId == userId &&
+                         incoming().keys().hasAll([
+                           'userId', 'birdType', 'eventType', 'quantity', 'unitCost',
+                           'totalAmount', 'breedOrBatch', 'notes', 'eventTimestampMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'birdType', 'eventType', 'quantity', 'unitCost',
+                           'totalAmount', 'breedOrBatch', 'notes', 'eventTimestampMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestampsOnCreate(incoming()) &&
+                         isValidPoultryEvent(incoming());
+        allow update: if isSignedIn() && isValidId(eventId) && isOwner(userId) &&
+                         incoming().userId == existing().userId &&
+                         isValidTimestampsOnUpdate(incoming()) &&
+                         isValidPoultryEvent(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'birdType', 'eventType', 'quantity', 'unitCost', 'totalAmount',
+                           'breedOrBatch', 'notes', 'eventTimestampMs', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(eventId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /eggRecords/{recordId} {
+        allow get: if isSignedIn() && isValidId(recordId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin());
+        allow create: if isSignedIn() && isValidId(recordId) && isOwner(userId) &&
+                         incoming().userId == userId &&
+                         incoming().keys().hasAll([
+                           'userId', 'birdType', 'goodCount', 'damagedCount', 'notes',
+                           'eventTimestampMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'birdType', 'goodCount', 'damagedCount', 'notes',
+                           'eventTimestampMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestampsOnCreate(incoming()) &&
+                         isValidEggRecord(incoming());
+        allow update: if isSignedIn() && isValidId(recordId) && isOwner(userId) &&
+                         incoming().userId == existing().userId &&
+                         isValidTimestampsOnUpdate(incoming()) &&
+                         isValidEggRecord(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'birdType', 'goodCount', 'damagedCount', 'notes', 'eventTimestampMs', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(recordId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /feedStocks/{stockId} {
+        allow get: if isSignedIn() && isValidId(stockId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin());
+        allow create: if isSignedIn() && isValidId(stockId) && isOwner(userId) &&
+                         incoming().userId == userId &&
+                         incoming().keys().hasAll([
+                           'userId', 'feedName', 'remainingKg', 'lastPricePerKg',
+                           'eventTimestampMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'feedName', 'remainingKg', 'lastPricePerKg',
+                           'eventTimestampMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestampsOnCreate(incoming()) &&
+                         isValidFeedStock(incoming());
+        allow update: if isSignedIn() && isValidId(stockId) && isOwner(userId) &&
+                         incoming().userId == existing().userId &&
+                         isValidTimestampsOnUpdate(incoming()) &&
+                         isValidFeedStock(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'feedName', 'remainingKg', 'lastPricePerKg', 'eventTimestampMs', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(stockId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /feedLogs/{logId} {
+        allow get: if isSignedIn() && isValidId(logId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin());
+        allow create: if isSignedIn() && isValidId(logId) && isOwner(userId) &&
+                         incoming().userId == userId &&
+                         incoming().keys().hasAll([
+                           'userId', 'feedStockId', 'feedName', 'actionType', 'quantityKg',
+                           'unitPrice', 'totalCost', 'birdType', 'supplierOrNotes',
+                           'eventTimestampMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'feedStockId', 'feedName', 'actionType', 'quantityKg',
+                           'unitPrice', 'totalCost', 'birdType', 'supplierOrNotes',
+                           'eventTimestampMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestampsOnCreate(incoming()) &&
+                         isValidFeedLog(incoming());
+        allow update: if isSignedIn() && isValidId(logId) && isOwner(userId) &&
+                         incoming().userId == existing().userId &&
+                         isValidTimestampsOnUpdate(incoming()) &&
+                         isValidFeedLog(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'feedStockId', 'feedName', 'actionType', 'quantityKg', 'unitPrice',
+                           'totalCost', 'birdType', 'supplierOrNotes', 'eventTimestampMs', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(logId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /medicineVaccines/{recordId} {
+        allow get: if isSignedIn() && isValidId(recordId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin());
+        allow create: if isSignedIn() && isValidId(recordId) && isOwner(userId) &&
+                         incoming().userId == userId &&
+                         incoming().keys().hasAll([
+                           'userId', 'recordType', 'name', 'targetBirdType', 'cost',
+                           'completed', 'dosageOrNotes', 'eventTimestampMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'recordType', 'name', 'targetBirdType', 'cost',
+                           'scheduledDateMs', 'completed', 'dosageOrNotes',
+                           'eventTimestampMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestampsOnCreate(incoming()) &&
+                         isValidMedicineVaccine(incoming());
+        allow update: if isSignedIn() && isValidId(recordId) && isOwner(userId) &&
+                         incoming().userId == existing().userId &&
+                         isValidTimestampsOnUpdate(incoming()) &&
+                         isValidMedicineVaccine(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'recordType', 'name', 'targetBirdType', 'cost', 'scheduledDateMs',
+                           'completed', 'dosageOrNotes', 'eventTimestampMs', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(recordId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /salesRecords/{saleId} {
+        allow get: if isSignedIn() && isValidId(saleId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin());
+        allow create: if isSignedIn() && isValidId(saleId) && isOwner(userId) &&
+                         incoming().userId == userId &&
+                         incoming().keys().hasAll([
+                           'userId', 'itemType', 'customerName', 'customerPhone', 'quantity',
+                           'unitPrice', 'totalAmount', 'paidAmount', 'dueAmount', 'notes',
+                           'eventTimestampMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'itemType', 'customerName', 'customerPhone', 'quantity',
+                           'unitPrice', 'totalAmount', 'paidAmount', 'dueAmount', 'notes',
+                           'eventTimestampMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestampsOnCreate(incoming()) &&
+                         isValidSaleRecord(incoming());
+        allow update: if isSignedIn() && isValidId(saleId) && isOwner(userId) &&
+                         incoming().userId == existing().userId &&
+                         isValidTimestampsOnUpdate(incoming()) &&
+                         isValidSaleRecord(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'customerName', 'customerPhone', 'paidAmount', 'dueAmount', 'notes', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(saleId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /financeRecords/{recordId} {
+        allow get: if isSignedIn() && isValidId(recordId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin());
+        allow create: if isSignedIn() && isValidId(recordId) && isOwner(userId) &&
+                         incoming().userId == userId &&
+                         incoming().keys().hasAll([
+                           'userId', 'income', 'category', 'title', 'amount', 'notes',
+                           'eventTimestampMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'income', 'category', 'title', 'amount', 'notes',
+                           'eventTimestampMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestampsOnCreate(incoming()) &&
+                         isValidFinanceRecord(incoming());
+        allow update: if isSignedIn() && isValidId(recordId) && isOwner(userId) &&
+                         incoming().userId == existing().userId &&
+                         isValidTimestampsOnUpdate(incoming()) &&
+                         isValidFinanceRecord(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'income', 'category', 'title', 'amount', 'notes', 'eventTimestampMs', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(recordId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /farmNotifications/{notificationId} {
+        allow get: if isSignedIn() && isValidId(notificationId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin());
+        allow create: if isSignedIn() && isValidId(notificationId) && isOwner(userId) &&
+                         incoming().userId == userId &&
+                         incoming().keys().hasAll([
+                           'userId', 'type', 'title', 'message', 'read',
+                           'eventTimestampMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'type', 'title', 'message', 'read',
+                           'eventTimestampMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestampsOnCreate(incoming()) &&
+                         isValidFarmNotification(incoming());
+        allow update: if isSignedIn() && isValidId(notificationId) && isOwner(userId) &&
+                         incoming().userId == existing().userId &&
+                         isValidTimestampsOnUpdate(incoming()) &&
+                         isValidFarmNotification(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(notificationId) && (isOwner(userId) || isAdmin());
+      }
+    }
+  }
+}

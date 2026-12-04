@@ -39,7 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.data.local.UserEntity
+import com.example.data.model.UserProfile
 import com.example.i18n.LocalStrings
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.LossRed
@@ -53,7 +53,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun ReportsScreen(
-    user: UserEntity,
+    user: UserProfile,
     uiState: FarmUiState,
     snackbarHostState: SnackbarHostState,
     computeSummary: (ReportPeriod, String) -> ReportSummaryData
@@ -150,7 +150,7 @@ fun ReportsScreen(
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
-                    onClick = { pdfSaver.launch("IsmailFarm_${period.name.lowercase()}_report.pdf") },
+                    onClick = { pdfSaver.launch("IsratFarm_${period.name.lowercase()}_report.pdf") },
                     modifier = Modifier.weight(1f).testTag("export_pdf_btn")
                 ) {
                     Icon(Icons.Default.PictureAsPdf, contentDescription = null)
@@ -158,7 +158,7 @@ fun ReportsScreen(
                     Text(s.exportPdf, maxLines = 1)
                 }
                 FilledTonalButton(
-                    onClick = { csvSaver.launch("IsmailFarm_${period.name.lowercase()}_report.csv") },
+                    onClick = { csvSaver.launch("IsratFarm_${period.name.lowercase()}_report.csv") },
                     modifier = Modifier.weight(1f).testTag("export_excel_btn")
                 ) {
                     Icon(Icons.Default.TableView, contentDescription = null)
@@ -169,7 +169,7 @@ fun ReportsScreen(
                     onClick = {
                         BackupAndExportManager.exportTempFileAndShare(
                             context = context,
-                            fileName = "IsmailFarm_${period.name.lowercase()}_report.pdf",
+                            fileName = "IsratFarm_${period.name.lowercase()}_report.pdf",
                             mimeType = "application/pdf"
                         ) { out ->
                             BackupAndExportManager.writePdfReportToStream(

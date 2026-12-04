@@ -1,6 +1,6 @@
 {
-  "name": "Ismail Farm Manager",
-  "description": "Poultry farm management app for chicken and duck farmers with offline-first tracking, cloud sync, multi-user accounts, and BDT financial reports.",
+  "name": "Israt Farm Manager",
+  "description": "Israt Farm Manager — poultry farm management app for chicken and duck farmers with online cloud sync, exclusive owner admin control, and BDT financial reports.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

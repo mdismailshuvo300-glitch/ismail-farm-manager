@@ -1,0 +1,287 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated farmer or sole admin profile and farm summary metrics.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Farmer display name."
+        },
+        "email": {
+          "type": "string",
+          "description": "Google account email address."
+        },
+        "phone": {
+          "type": "string",
+          "description": "Optional farmer contact phone number."
+        },
+        "farmName": {
+          "type": "string",
+          "description": "Farm display name."
+        },
+        "farmLogoPath": {
+          "type": "string",
+          "description": "Optional local URI/path to farm logo."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["ADMIN", "FARMER"],
+          "description": "User role; only mdisnailshuvo80@gmail.com may hold ADMIN."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether the farmer account is active."
+        },
+        "summaryTotalChickens": {
+          "type": "integer",
+          "description": "Denormalized live chicken count for admin summary."
+        },
+        "summaryTotalDucks": {
+          "type": "integer",
+          "description": "Denormalized live duck count for admin summary."
+        },
+        "summaryTotalSalesBdt": {
+          "type": "number",
+          "description": "Denormalized total sales revenue in BDT."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on mutation."
+        }
+      },
+      "required": [
+        "userId",
+        "fullName",
+        "email",
+        "phone",
+        "farmName",
+        "role",
+        "active",
+        "summaryTotalChickens",
+        "summaryTotalDucks",
+        "summaryTotalSalesBdt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PoultryEvent": {
+      "title": "PoultryEvent",
+      "description": "Flock purchase, mortality/loss, or bird sale event.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "birdType": { "type": "string", "enum": ["CHICKEN", "DUCK"] },
+        "eventType": { "type": "string", "enum": ["PURCHASE", "DEATH_LOSS", "SALE"] },
+        "quantity": { "type": "integer" },
+        "unitCost": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "breedOrBatch": { "type": "string" },
+        "notes": { "type": "string" },
+        "eventTimestampMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "userId", "birdType", "eventType", "quantity", "unitCost", "totalAmount",
+        "breedOrBatch", "notes", "eventTimestampMs", "createdAt", "updatedAt"
+      ]
+    },
+    "EggRecord": {
+      "title": "EggRecord",
+      "description": "Daily chicken or duck egg collection log.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "birdType": { "type": "string", "enum": ["CHICKEN", "DUCK"] },
+        "goodCount": { "type": "integer" },
+        "damagedCount": { "type": "integer" },
+        "notes": { "type": "string" },
+        "eventTimestampMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "userId", "birdType", "goodCount", "damagedCount", "notes",
+        "eventTimestampMs", "createdAt", "updatedAt"
+      ]
+    },
+    "FeedStock": {
+      "title": "FeedStock",
+      "description": "Remaining stock balance for a named poultry feed type.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "feedName": { "type": "string" },
+        "remainingKg": { "type": "number" },
+        "lastPricePerKg": { "type": "number" },
+        "eventTimestampMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "userId", "feedName", "remainingKg", "lastPricePerKg",
+        "eventTimestampMs", "createdAt", "updatedAt"
+      ]
+    },
+    "FeedLog": {
+      "title": "FeedLog",
+      "description": "Feed purchase or flock consumption transaction.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "feedStockId": { "type": "string" },
+        "feedName": { "type": "string" },
+        "actionType": { "type": "string", "enum": ["PURCHASE", "USAGE"] },
+        "quantityKg": { "type": "number" },
+        "unitPrice": { "type": "number" },
+        "totalCost": { "type": "number" },
+        "birdType": { "type": "string", "enum": ["CHICKEN", "DUCK"] },
+        "supplierOrNotes": { "type": "string" },
+        "eventTimestampMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "userId", "feedStockId", "feedName", "actionType", "quantityKg",
+        "unitPrice", "totalCost", "birdType", "supplierOrNotes",
+        "eventTimestampMs", "createdAt", "updatedAt"
+      ]
+    },
+    "MedicineVaccine": {
+      "title": "MedicineVaccine",
+      "description": "Medicine purchase, vaccination schedule, or flock treatment log.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "recordType": { "type": "string", "enum": ["PURCHASE", "VACCINATION", "TREATMENT"] },
+        "name": { "type": "string" },
+        "targetBirdType": { "type": "string", "enum": ["CHICKEN", "DUCK"] },
+        "cost": { "type": "number" },
+        "scheduledDateMs": { "type": "integer" },
+        "completed": { "type": "boolean" },
+        "dosageOrNotes": { "type": "string" },
+        "eventTimestampMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "userId", "recordType", "name", "targetBirdType", "cost",
+        "completed", "dosageOrNotes", "eventTimestampMs", "createdAt", "updatedAt"
+      ]
+    },
+    "SaleRecord": {
+      "title": "SaleRecord",
+      "description": "Egg or live poultry sale invoice with paid and due tracking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "itemType": { "type": "string", "enum": ["CHICKEN_EGG", "DUCK_EGG", "CHICKEN", "DUCK"] },
+        "customerName": { "type": "string" },
+        "customerPhone": { "type": "string" },
+        "quantity": { "type": "integer" },
+        "unitPrice": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "dueAmount": { "type": "number" },
+        "notes": { "type": "string" },
+        "eventTimestampMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "userId", "itemType", "customerName", "customerPhone", "quantity",
+        "unitPrice", "totalAmount", "paidAmount", "dueAmount", "notes",
+        "eventTimestampMs", "createdAt", "updatedAt"
+      ]
+    },
+    "FinanceRecord": {
+      "title": "FinanceRecord",
+      "description": "General farm income or expense ledger entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "income": { "type": "boolean" },
+        "category": { "type": "string", "enum": ["FEED", "MEDICINE", "SALARY", "POULTRY_PURCHASE", "OTHER"] },
+        "title": { "type": "string" },
+        "amount": { "type": "number" },
+        "notes": { "type": "string" },
+        "eventTimestampMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "userId", "income", "category", "title", "amount", "notes",
+        "eventTimestampMs", "createdAt", "updatedAt"
+      ]
+    },
+    "FarmNotification": {
+      "title": "FarmNotification",
+      "description": "Automated or user-triggered farm reminder/alert.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "type": { "type": "string", "enum": ["EGG_REMINDER", "LOW_FEED", "MEDICINE", "VACCINATION", "DUE_PAYMENT"] },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "read": { "type": "boolean" },
+        "eventTimestampMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "userId", "type", "title", "message", "read",
+        "eventTimestampMs", "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Farmer profile and admin-visible farm summary stats."
+    },
+    "/users/{userId}/poultryEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/PoultryEvent" },
+      "description": "User-scoped flock purchase, mortality, and sale events."
+    },
+    "/users/{userId}/eggRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/EggRecord" },
+      "description": "User-scoped daily egg collection logs."
+    },
+    "/users/{userId}/feedStocks/{stockId}": {
+      "schema": { "$ref": "#/entities/FeedStock" },
+      "description": "User-scoped feed inventory stock levels."
+    },
+    "/users/{userId}/feedLogs/{logId}": {
+      "schema": { "$ref": "#/entities/FeedLog" },
+      "description": "User-scoped feed purchase and consumption history."
+    },
+    "/users/{userId}/medicineVaccines/{recordId}": {
+      "schema": { "$ref": "#/entities/MedicineVaccine" },
+      "description": "User-scoped medicine purchases, vaccine schedules, and treatments."
+    },
+    "/users/{userId}/salesRecords/{saleId}": {
+      "schema": { "$ref": "#/entities/SaleRecord" },
+      "description": "User-scoped sales and customer due payment records."
+    },
+    "/users/{userId}/financeRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/FinanceRecord" },
+      "description": "User-scoped farm income and expense entries."
+    },
+    "/users/{userId}/farmNotifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/FarmNotification" },
+      "description": "User-scoped farm alert notifications."
+    }
+  }
+}

@@ -1,357 +1,287 @@
 package com.example.data.repository
 
-import androidx.room.withTransaction
-import com.example.data.local.IsmailFarmDatabase
-import com.example.data.local.UserEntity
-import com.example.data.local.UserRole
-import com.example.data.preferences.UserPreferencesRepository
-import com.example.security.PasswordHasher
+import android.content.Context
+import com.example.R
+import com.example.data.model.ADMIN_EMAIL
+import com.example.data.model.UserProfile
+import com.example.data.model.UserRole
+import com.example.data.remote.OperationType
+import com.example.data.remote.handleFirestoreError
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
-
-data class AdminUserSummary(
-    val user: UserEntity,
-    val totalChickens: Int,
-    val totalDucks: Int,
-    val totalSalesBdt: Double
-)
-
-sealed interface AuthResult {
-    data class Success(val user: UserEntity) : AuthResult
-    data class Error(val reason: AuthErrorReason) : AuthResult
-}
-
-enum class AuthErrorReason {
-    FIELDS_REQUIRED,
-    EMAIL_EXISTS,
-    PASSWORD_MISMATCH,
-    INVALID_CREDENTIALS,
-    ACCOUNT_DISABLED,
-    ACCOUNT_NOT_FOUND,
-    WRONG_SECURITY_ANSWER,
-    WRONG_CURRENT_PASSWORD,
-    INVALID_PHONE
-}
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
 
 class AuthRepository(
-    private val db: IsmailFarmDatabase,
-    private val prefs: UserPreferencesRepository
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth
 ) {
-    private val userDao = db.userDao()
+    constructor(context: Context) : this(
+        FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        )
+    )
 
-    fun observeUser(userId: Long): Flow<UserEntity?> = userDao.observeUserById(userId)
-
-    fun observeAllUsers(): Flow<List<UserEntity>> = userDao.observeAllUsers()
-
-    private fun normalizePhone(raw: String): String =
-        raw.trim().replace(Regex("[\\s\\-()]"), "")
-
-    suspend fun loginOrCreateWithPhone(rawPhone: String): AuthResult {
-        val cleanPhone = normalizePhone(rawPhone)
-        if (cleanPhone.length < 6 || !cleanPhone.any { it.isDigit() }) {
-            return AuthResult.Error(AuthErrorReason.INVALID_PHONE)
+    companion object {
+        fun isVerifiedAdminUser(user: FirebaseUser?): Boolean {
+            if (user == null) return false
+            val email = user.email?.trim()?.lowercase() ?: ""
+            return email == ADMIN_EMAIL && user.isEmailVerified
         }
-        val existing = userDao.getUserByPhone(cleanPhone)
-        if (existing != null) {
-            if (!existing.isActive) {
-                return AuthResult.Error(AuthErrorReason.ACCOUNT_DISABLED)
+    }
+
+    private fun requireUserId(): String =
+        auth.currentUser?.uid
+            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+
+    fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
+        val currentUid = auth.currentUser?.uid
+        if (currentUid.isNullOrBlank() || currentUid != userId) {
+            emit(null)
+            return@flow
+        }
+        val path = "users/$userId"
+        emitAll(
+            db.collection("users").document(userId)
+                .snapshots()
+                .map { snap ->
+                    if (!snap.exists()) null
+                    else snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == userId) {
+                        handleFirestoreError(toLog, OperationType.GET, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    fun observeAllUsersForAdmin(): Flow<List<UserProfile>> = flow {
+        val user = auth.currentUser
+        if (!isVerifiedAdminUser(user)) {
+            emit(emptyList())
+            return@flow
+        }
+        val uid = user!!.uid
+        val path = "users"
+        emitAll(
+            db.collection("users")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    suspend fun ensureUserProfile(firebaseUser: FirebaseUser): Result<UserProfile> {
+        val uid = firebaseUser.uid
+        val docPath = "users/$uid"
+        return try {
+            val docRef = db.collection("users").document(uid)
+            val snap = docRef.get().await()
+            if (snap.exists()) {
+                val existing = snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                if (existing != null) {
+                    return Result.success(existing)
+                }
             }
-            prefs.setLoggedInUserId(existing.id)
-            return AuthResult.Success(existing)
-        }
 
-        val role = if (userDao.getUserCount() == 0) UserRole.ADMIN else UserRole.FARMER
-        val newUser = UserEntity(
-            fullName = cleanPhone,
-            email = "",
-            phone = cleanPhone,
-            farmName = "ইসমাইল পোল্ট্রি ফার্ম",
-            role = role,
-            isActive = true
-        )
-        val insertedId = userDao.insertUser(newUser)
-        val savedUser = newUser.copy(id = insertedId)
-        prefs.setLoggedInUserId(insertedId)
-        return AuthResult.Success(savedUser)
-    }
+            val cleanEmail = (firebaseUser.email ?: "").trim().lowercase().take(160)
+            val isSoleAdmin = cleanEmail == ADMIN_EMAIL && firebaseUser.isEmailVerified
+            val assignedRole = if (isSoleAdmin) UserRole.ADMIN.name else UserRole.FARMER.name
+            val rawName = firebaseUser.displayName?.trim()?.takeIf { it.isNotBlank() }
+                ?: cleanEmail.substringBefore("@").takeIf { it.isNotBlank() }
+                ?: "Farmer"
+            val cleanName = rawName.take(100)
+            val cleanPhone = (firebaseUser.phoneNumber ?: "").trim().take(30)
+            val defaultFarmName = if (isSoleAdmin) "ইসরাত পোল্ট্রি ফার্ম" else "$cleanName Farm".take(120)
 
-    suspend fun registerWithPhone(
-        fullName: String,
-        rawPhone: String,
-        farmName: String
-    ): AuthResult {
-        val cleanName = fullName.trim()
-        val cleanPhone = normalizePhone(rawPhone)
-        val cleanFarm = farmName.trim()
-        if (cleanPhone.length < 6 || !cleanPhone.any { it.isDigit() }) {
-            return AuthResult.Error(AuthErrorReason.INVALID_PHONE)
+            val payload = mapOf(
+                "userId" to uid,
+                "fullName" to cleanName,
+                "email" to cleanEmail,
+                "phone" to cleanPhone,
+                "farmName" to defaultFarmName,
+                "role" to assignedRole,
+                "active" to true,
+                "summaryTotalChickens" to 0,
+                "summaryTotalDucks" to 0,
+                "summaryTotalSalesBdt" to 0.0,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            docRef.set(payload).await()
+            val created = UserProfile(
+                id = uid,
+                userId = uid,
+                fullName = cleanName,
+                email = cleanEmail,
+                phone = cleanPhone,
+                farmName = defaultFarmName,
+                role = assignedRole,
+                active = true
+            )
+            Result.success(created)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
         }
-        val existing = userDao.getUserByPhone(cleanPhone)
-        if (existing != null) {
-            if (!existing.isActive) {
-                return AuthResult.Error(AuthErrorReason.ACCOUNT_DISABLED)
-            }
-            prefs.setLoggedInUserId(existing.id)
-            return AuthResult.Success(existing)
-        }
-        val role = if (userDao.getUserCount() == 0) UserRole.ADMIN else UserRole.FARMER
-        val newUser = UserEntity(
-            fullName = cleanName.ifBlank { cleanPhone },
-            email = "",
-            phone = cleanPhone,
-            farmName = cleanFarm.ifBlank { "ইসমাইল পোল্ট্রি ফার্ম" },
-            role = role,
-            isActive = true
-        )
-        val insertedId = userDao.insertUser(newUser)
-        val savedUser = newUser.copy(id = insertedId)
-        prefs.setLoggedInUserId(insertedId)
-        return AuthResult.Success(savedUser)
-    }
-
-    suspend fun registerUser(
-        fullName: String,
-        email: String,
-        phone: String,
-        farmName: String,
-        password: String,
-        confirmPassword: String,
-        securityQuestion: String,
-        securityAnswer: String
-    ): AuthResult {
-        val cleanName = fullName.trim()
-        val cleanEmail = email.trim().lowercase()
-        val cleanPhone = normalizePhone(phone)
-        val cleanFarm = farmName.trim()
-        val cleanQuestion = securityQuestion.trim()
-        val cleanAnswer = securityAnswer.trim().lowercase()
-
-        if (cleanName.isBlank() || cleanEmail.isBlank() || cleanPhone.isBlank() ||
-            cleanFarm.isBlank() || password.isBlank() || cleanQuestion.isBlank() || cleanAnswer.isBlank()
-        ) {
-            return AuthResult.Error(AuthErrorReason.FIELDS_REQUIRED)
-        }
-        if (password != confirmPassword) {
-            return AuthResult.Error(AuthErrorReason.PASSWORD_MISMATCH)
-        }
-        if (userDao.getUserByEmail(cleanEmail) != null || userDao.getUserByPhone(cleanPhone) != null) {
-            return AuthResult.Error(AuthErrorReason.EMAIL_EXISTS)
-        }
-
-        val salt = PasswordHasher.generateSalt()
-        val passwordHash = PasswordHasher.hashSecret(password, salt)
-        val answerSalt = PasswordHasher.generateSalt()
-        val answerHash = "$answerSalt:${PasswordHasher.hashSecret(cleanAnswer, answerSalt)}"
-
-        // First registered user becomes Farm Admin automatically
-        val role = if (userDao.getUserCount() == 0) UserRole.ADMIN else UserRole.FARMER
-
-        val newUser = UserEntity(
-            fullName = cleanName,
-            email = cleanEmail,
-            phone = cleanPhone,
-            farmName = cleanFarm,
-            passwordHash = passwordHash,
-            passwordSalt = salt,
-            securityQuestion = cleanQuestion,
-            securityAnswerHash = answerHash,
-            role = role,
-            isActive = true
-        )
-        val insertedId = userDao.insertUser(newUser)
-        val savedUser = newUser.copy(id = insertedId)
-        prefs.setLoggedInUserId(insertedId)
-        return AuthResult.Success(savedUser)
-    }
-
-    suspend fun login(email: String, password: String): AuthResult {
-        val cleanEmail = email.trim().lowercase()
-        if (cleanEmail.isBlank() || password.isBlank()) {
-            return AuthResult.Error(AuthErrorReason.FIELDS_REQUIRED)
-        }
-        val user = userDao.getUserByEmail(cleanEmail)
-            ?: return AuthResult.Error(AuthErrorReason.INVALID_CREDENTIALS)
-
-        if (!PasswordHasher.verifySecret(password, user.passwordSalt, user.passwordHash)) {
-            return AuthResult.Error(AuthErrorReason.INVALID_CREDENTIALS)
-        }
-        if (!user.isActive) {
-            return AuthResult.Error(AuthErrorReason.ACCOUNT_DISABLED)
-        }
-
-        prefs.setLoggedInUserId(user.id)
-        return AuthResult.Success(user)
-    }
-
-    suspend fun getSecurityQuestion(email: String): Result<String> {
-        val cleanEmail = email.trim().lowercase()
-        val user = userDao.getUserByEmail(cleanEmail)
-            ?: return Result.failure(IllegalStateException("NOT_FOUND"))
-        return Result.success(user.securityQuestion)
-    }
-
-    suspend fun resetPasswordWithSecurityAnswer(
-        email: String,
-        answer: String,
-        newPassword: String,
-        confirmPassword: String
-    ): AuthResult {
-        val cleanEmail = email.trim().lowercase()
-        val cleanAnswer = answer.trim().lowercase()
-        if (cleanEmail.isBlank() || cleanAnswer.isBlank() || newPassword.isBlank()) {
-            return AuthResult.Error(AuthErrorReason.FIELDS_REQUIRED)
-        }
-        if (newPassword != confirmPassword) {
-            return AuthResult.Error(AuthErrorReason.PASSWORD_MISMATCH)
-        }
-        val user = userDao.getUserByEmail(cleanEmail)
-            ?: return AuthResult.Error(AuthErrorReason.ACCOUNT_NOT_FOUND)
-
-        val parts = user.securityAnswerHash.split(":", limit = 2)
-        val answerValid = if (parts.size == 2) {
-            PasswordHasher.verifySecret(cleanAnswer, parts[0], parts[1])
-        } else {
-            PasswordHasher.verifySecret(cleanAnswer, user.passwordSalt, user.securityAnswerHash)
-        }
-        if (!answerValid) {
-            return AuthResult.Error(AuthErrorReason.WRONG_SECURITY_ANSWER)
-        }
-
-        val newSalt = PasswordHasher.generateSalt()
-        val newHash = PasswordHasher.hashSecret(newPassword, newSalt)
-        val newAnswerSalt = PasswordHasher.generateSalt()
-        val newAnswerHash = "$newAnswerSalt:${PasswordHasher.hashSecret(cleanAnswer, newAnswerSalt)}"
-        val updated = user.copy(
-            passwordSalt = newSalt,
-            passwordHash = newHash,
-            securityAnswerHash = newAnswerHash
-        )
-        userDao.updateUser(updated)
-        return AuthResult.Success(updated)
-    }
-
-    suspend fun changePassword(
-        userId: Long,
-        currentPassword: String,
-        newPassword: String,
-        confirmPassword: String
-    ): AuthResult {
-        if (currentPassword.isBlank() || newPassword.isBlank()) {
-            return AuthResult.Error(AuthErrorReason.FIELDS_REQUIRED)
-        }
-        if (newPassword != confirmPassword) {
-            return AuthResult.Error(AuthErrorReason.PASSWORD_MISMATCH)
-        }
-        val user = userDao.getUserById(userId)
-            ?: return AuthResult.Error(AuthErrorReason.ACCOUNT_NOT_FOUND)
-        if (!PasswordHasher.verifySecret(currentPassword, user.passwordSalt, user.passwordHash)) {
-            return AuthResult.Error(AuthErrorReason.WRONG_CURRENT_PASSWORD)
-        }
-        val newSalt = PasswordHasher.generateSalt()
-        val newHash = PasswordHasher.hashSecret(newPassword, newSalt)
-        // Re-hash security answer isn't needed if we keep answer or note: security answer used old salt,
-        // so keep a dedicated answer or leave answer note! Wait: we used same salt for answerHash!
-        // Let's keep passwordSalt ONLY or store securityAnswer intact? Wait: if we change passwordSalt,
-        // securityAnswerHash hashed with old salt wouldn't verify! GOOD CATCH!
-        // Let's fix that cleanly: either keep securityAnswer separate OR require securityAnswer or don't break answer!
-        // Wait: better yet, let's verify if we can keep `passwordSalt` only for password or encode `salt:hash` inside `securityAnswerHash`!
-        // Let's store `salt:hash` or keep `passwordSalt` unchanged? No, storing `salt$hash` in `securityAnswerHash` makes them 100% independent!
-        return updatePasswordPreservingAnswer(user, newPassword)
-    }
-
-    private suspend fun updatePasswordPreservingAnswer(user: UserEntity, newPassword: String): AuthResult {
-        val newSalt = PasswordHasher.generateSalt()
-        val newHash = PasswordHasher.hashSecret(newPassword, newSalt)
-        // Note: In registerUser/resetPassword, we'll encode securityAnswerHash as "$answerSalt:$answerDigest"
-        val updated = user.copy(
-            passwordSalt = newSalt,
-            passwordHash = newHash
-        )
-        userDao.updateUser(updated)
-        return AuthResult.Success(updated)
     }
 
     suspend fun updateProfile(
-        userId: Long,
+        userId: String,
         fullName: String,
         phone: String,
         farmName: String,
         farmLogoPath: String?
-    ): UserEntity? {
-        val existing = userDao.getUserById(userId) ?: return null
-        val updated = existing.copy(
-            fullName = fullName.trim().ifBlank { existing.fullName },
-            phone = phone.trim().ifBlank { existing.phone },
-            farmName = farmName.trim().ifBlank { existing.farmName },
-            farmLogoPath = farmLogoPath
-        )
-        userDao.updateUser(updated)
-        return updated
-    }
+    ): Result<Unit> {
+        val docPath = "users/$userId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId) { "Refusing cross-user profile update." }
+            val cleanName = fullName.trim().take(100)
+            val cleanFarm = farmName.trim().take(120)
+            val cleanPhone = phone.trim().take(30)
+            require(cleanName.isNotEmpty() && cleanFarm.isNotEmpty()) {
+                "Name and farm name cannot be empty"
+            }
 
-    suspend fun logout() {
-        prefs.setLoggedInUserId(null)
-    }
-
-    // Admin actions
-    suspend fun toggleUserActive(adminUserId: Long, targetUserId: Long): Boolean {
-        val admin = userDao.getUserById(adminUserId) ?: return false
-        if (admin.role != UserRole.ADMIN || adminUserId == targetUserId) return false
-        val target = userDao.getUserById(targetUserId) ?: return false
-        userDao.updateUser(target.copy(isActive = !target.isActive))
-        return true
-    }
-
-    suspend fun toggleUserRole(adminUserId: Long, targetUserId: Long): Boolean {
-        val admin = userDao.getUserById(adminUserId) ?: return false
-        if (admin.role != UserRole.ADMIN || adminUserId == targetUserId) return false
-        val target = userDao.getUserById(targetUserId) ?: return false
-        val newRole = if (target.role == UserRole.ADMIN) UserRole.FARMER else UserRole.ADMIN
-        userDao.updateUser(target.copy(role = newRole))
-        return true
-    }
-
-    suspend fun deleteUserAndData(adminUserId: Long, targetUserId: Long): Boolean {
-        val admin = userDao.getUserById(adminUserId) ?: return false
-        if (admin.role != UserRole.ADMIN || adminUserId == targetUserId) return false
-        db.withTransaction {
-            db.poultryDao().deleteAllForUser(targetUserId)
-            db.eggDao().deleteAllForUser(targetUserId)
-            db.feedDao().deleteAllLogsForUser(targetUserId)
-            db.feedDao().deleteAllStocksForUser(targetUserId)
-            db.medicineDao().deleteAllForUser(targetUserId)
-            db.salesDao().deleteAllForUser(targetUserId)
-            db.financeDao().deleteAllForUser(targetUserId)
-            db.notificationDao().deleteAllForUser(targetUserId)
-            userDao.deleteUserById(targetUserId)
+            val updates = mutableMapOf<String, Any>(
+                "fullName" to cleanName,
+                "phone" to cleanPhone,
+                "farmName" to cleanFarm,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val cleanLogo = farmLogoPath?.trim()?.take(500)
+            if (!cleanLogo.isNullOrBlank()) {
+                updates["farmLogoPath"] = cleanLogo
+            } else {
+                updates["farmLogoPath"] = FieldValue.delete()
+            }
+            db.collection("users").document(uid).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
         }
-        return true
     }
 
-    suspend fun getAdminUserSummaries(): List<AdminUserSummary> {
-        val users = db.userDao()
-        // Collect once from DAOs
-        val allUsers = mutableListOf<AdminUserSummary>()
-        // We'll call per userId cleanly
-        return emptyList()
+    suspend fun syncUserSummaryCounters(
+        userId: String,
+        totalChickens: Int,
+        totalDucks: Int,
+        totalSalesBdt: Double
+    ): Result<Unit> {
+        val docPath = "users/$userId"
+        return try {
+            val uid = requireUserId()
+            if (uid != userId) return Result.success(Unit)
+            db.collection("users").document(uid).update(
+                mapOf(
+                    "summaryTotalChickens" to totalChickens.coerceIn(0, 10_000_000),
+                    "summaryTotalDucks" to totalDucks.coerceIn(0, 10_000_000),
+                    "summaryTotalSalesBdt" to totalSalesBdt.coerceIn(0.0, 1_000_000_000.0),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
     }
 
-    suspend fun computeUserSummary(user: UserEntity): AdminUserSummary {
-        val poultry = db.poultryDao().getEventsOnce(user.id)
-        val chickens = poultry.filter { it.birdType == com.example.data.local.BirdType.CHICKEN }.sumOf {
-            when (it.eventType) {
-                com.example.data.local.PoultryEventType.PURCHASE -> it.quantity
-                com.example.data.local.PoultryEventType.DEATH_LOSS,
-                com.example.data.local.PoultryEventType.SALE -> -it.quantity
+    suspend fun toggleUserActive(targetUserId: String, newActive: Boolean): Result<Unit> {
+        val docPath = "users/$targetUserId"
+        return try {
+            val admin = auth.currentUser
+            check(isVerifiedAdminUser(admin) && admin!!.uid != targetUserId) {
+                "Only verified admin can toggle another farmer's active status."
             }
-        }.coerceAtLeast(0)
-        val ducks = poultry.filter { it.birdType == com.example.data.local.BirdType.DUCK }.sumOf {
-            when (it.eventType) {
-                com.example.data.local.PoultryEventType.PURCHASE -> it.quantity
-                com.example.data.local.PoultryEventType.DEATH_LOSS,
-                com.example.data.local.PoultryEventType.SALE -> -it.quantity
+            db.collection("users").document(targetUserId).update(
+                mapOf(
+                    "active" to newActive,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteUserAndData(targetUserId: String): Result<Unit> {
+        val docPath = "users/$targetUserId"
+        return try {
+            val admin = auth.currentUser
+            check(isVerifiedAdminUser(admin) && admin!!.uid != targetUserId) {
+                "Only verified admin can delete another farmer account."
             }
-        }.coerceAtLeast(0)
-        val totalSales = db.salesDao().getSalesOnce(user.id).sumOf { it.totalAmount }
-        return AdminUserSummary(user, chickens, ducks, totalSales)
+            val userRef = db.collection("users").document(targetUserId)
+            val subcollections = listOf(
+                "poultryEvents",
+                "eggRecords",
+                "feedStocks",
+                "feedLogs",
+                "medicineVaccines",
+                "salesRecords",
+                "financeRecords",
+                "farmNotifications"
+            )
+            for (sub in subcollections) {
+                val docs = userRef.collection(sub).get().await().documents
+                docs.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { batch.delete(it.reference) }
+                    batch.commit().await()
+                }
+            }
+            userRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
     }
 }

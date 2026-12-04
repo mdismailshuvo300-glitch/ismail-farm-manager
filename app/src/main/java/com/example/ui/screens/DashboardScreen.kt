@@ -60,7 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
-import com.example.data.local.UserEntity
+import com.example.data.model.UserProfile
 import com.example.i18n.LocalStrings
 import com.example.ui.components.FarmKpiCard
 import com.example.ui.components.SectionHeader
@@ -74,7 +74,7 @@ import java.io.File
 
 @Composable
 fun DashboardScreen(
-    user: UserEntity,
+    user: UserProfile,
     uiState: FarmUiState,
     maskBalances: Boolean,
     onOpenNotifications: () -> Unit,
@@ -225,8 +225,13 @@ fun DashboardScreen(
                                 color = Color(0x33FFFFFF),
                                 shape = MaterialTheme.shapes.small
                             ) {
+                                val syncLabel = if (uiState.isOnline && uiState.pendingSyncCount == 0) {
+                                    s.cloudSyncedNotice
+                                } else {
+                                    "${s.cloudOfflineQueuedNotice} (${uiState.pendingSyncCount})"
+                                }
                                 Text(
-                                    text = s.localSavedNotice,
+                                    text = syncLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color(0xFFD8F3DC),
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)

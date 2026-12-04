@@ -47,8 +47,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.example.data.local.ExpenseCategory
-import com.example.data.local.FinanceRecordEntity
+import com.example.data.model.ExpenseCategory
+import com.example.data.model.FinanceRecord
 import com.example.i18n.AppStrings
 import com.example.i18n.LocalStrings
 import com.example.ui.components.EmptyStateCard
@@ -65,7 +65,7 @@ fun FinanceScreen(
     uiState: FarmUiState,
     maskBalances: Boolean,
     onAddFinance: (Boolean, ExpenseCategory, String, Double, String) -> Unit,
-    onDeleteFinance: (Long) -> Unit
+    onDeleteFinance: (String) -> Unit
 ) {
     val s = LocalStrings.current
     var showDialogIsIncome by remember { mutableStateOf<Boolean?>(null) }
@@ -73,7 +73,7 @@ fun FinanceScreen(
 
     val categoryTotals = remember(uiState.financeRecords) {
         ExpenseCategory.entries.associateWith { cat ->
-            uiState.financeRecords.filter { !it.isIncome && it.category == cat }.sumOf { it.amount }
+            uiState.financeRecords.filter { !it.income && it.parsedCategory == cat }.sumOf { it.amount }
         }
     }
     val maxCategoryExpense = max(1.0, categoryTotals.values.maxOrNull() ?: 1.0)
@@ -200,9 +200,9 @@ fun FinanceScreen(
 }
 
 @Composable
-private fun FinanceRow(rec: FinanceRecordEntity, maskBalances: Boolean, onDelete: () -> Unit) {
+private fun FinanceRow(rec: FinanceRecord, maskBalances: Boolean, onDelete: () -> Unit) {
     val s = LocalStrings.current
-    val label = if (rec.isIncome) s.extraIncome else categoryLabel(rec.category, s)
+    val label = if (rec.income) s.extraIncome else categoryLabel(rec.parsedCategory, s)
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -211,16 +211,16 @@ private fun FinanceRow(rec: FinanceRecordEntity, maskBalances: Boolean, onDelete
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(rec.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Text(
-                    text = "$label • ${Formatters.formatDate(rec.timestamp)}",
+                    text = "$label • ${Formatters.formatDate(rec.eventTimestampMs)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Text(
-                text = "${if (rec.isIncome) "+" else "-"}${Formatters.formatTaka(rec.amount, maskBalances)}",
+                text = "${if (rec.income) "+" else "-"}${Formatters.formatTaka(rec.amount, maskBalances)}",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
-                color = if (rec.isIncome) ProfitGreen else LossRed
+                color = if (rec.income) ProfitGreen else LossRed
             )
             IconButton(onClick = onDelete) {
                 Icon(Icons.Default.DeleteOutline, contentDescription = s.delete)

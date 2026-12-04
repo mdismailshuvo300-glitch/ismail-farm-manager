@@ -57,11 +57,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.example.data.local.BirdType
-import com.example.data.local.EggRecordEntity
-import com.example.data.local.FeedActionType
-import com.example.data.local.FeedLogEntity
-import com.example.data.local.FeedStockEntity
+import com.example.data.model.BirdType
+import com.example.data.model.EggRecord
+import com.example.data.model.FeedActionType
+import com.example.data.model.FeedLog
+import com.example.data.model.FeedStock
 import com.example.i18n.LocalStrings
 import com.example.ui.components.BarChartEntry
 import com.example.ui.components.BirdTypeSelector
@@ -86,9 +86,9 @@ fun EggsAndFeedScreen(
     lowFeedThresholdKg: Double,
     initialTab: Int = 0,
     onAddEggRecord: (BirdType, Int, Int, String) -> Unit,
-    onDeleteEggRecord: (Long) -> Unit,
+    onDeleteEggRecord: (String) -> Unit,
     onBuyFeed: (String, Double, Double, String) -> Unit,
-    onUseFeed: (Long, Double, BirdType, String) -> Unit,
+    onUseFeed: (String, Double, BirdType, String) -> Unit,
     onNavigateToSales: () -> Unit
 ) {
     val s = LocalStrings.current
@@ -192,7 +192,7 @@ fun EggsAndFeedScreen(
 private fun EggProductionTab(
     uiState: FarmUiState,
     onOpenCollectDialog: () -> Unit,
-    onDeleteEggRecord: (Long) -> Unit,
+    onDeleteEggRecord: (String) -> Unit,
     onSellEggs: () -> Unit
 ) {
     val s = LocalStrings.current
@@ -300,9 +300,9 @@ private fun EggProductionTab(
 }
 
 @Composable
-private fun EggRecordRow(rec: EggRecordEntity, onDelete: () -> Unit) {
+private fun EggRecordRow(rec: EggRecord, onDelete: () -> Unit) {
     val s = LocalStrings.current
-    val birdLabel = if (rec.birdType == BirdType.CHICKEN) s.chickenEggs else s.duckEggs
+    val birdLabel = if (rec.parsedBirdType == BirdType.CHICKEN) s.chickenEggs else s.duckEggs
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -316,7 +316,7 @@ private fun EggRecordRow(rec: EggRecordEntity, onDelete: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = Formatters.formatDate(rec.timestamp),
+                    text = Formatters.formatDate(rec.eventTimestampMs),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -343,7 +343,7 @@ private fun FeedManagementTab(
 ) {
     val s = LocalStrings.current
     val totalFeedExpense = remember(uiState.feedLogs) {
-        uiState.feedLogs.filter { it.actionType == FeedActionType.PURCHASE }.sumOf { it.totalCost }
+        uiState.feedLogs.filter { it.parsedActionType == FeedActionType.PURCHASE }.sumOf { it.totalCost }
     }
 
     LazyColumn(
@@ -433,7 +433,7 @@ private fun FeedManagementTab(
 }
 
 @Composable
-private fun FeedStockRow(stock: FeedStockEntity, threshold: Double) {
+private fun FeedStockRow(stock: FeedStock, threshold: Double) {
     val s = LocalStrings.current
     val isLow = stock.remainingKg <= threshold
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -469,9 +469,9 @@ private fun FeedStockRow(stock: FeedStockEntity, threshold: Double) {
 }
 
 @Composable
-private fun FeedLogRow(log: FeedLogEntity) {
+private fun FeedLogRow(log: FeedLog) {
     val s = LocalStrings.current
-    val isPurchase = log.actionType == FeedActionType.PURCHASE
+    val isPurchase = log.parsedActionType == FeedActionType.PURCHASE
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -492,7 +492,7 @@ private fun FeedLogRow(log: FeedLogEntity) {
                     )
                 }
                 Text(
-                    text = Formatters.formatDate(log.timestamp),
+                    text = Formatters.formatDate(log.eventTimestampMs),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -651,9 +651,9 @@ private fun BuyFeedDialog(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UseFeedDialog(
-    stocks: List<FeedStockEntity>,
+    stocks: List<FeedStock>,
     onDismiss: () -> Unit,
-    onSave: (Long, Double, BirdType, String) -> Unit
+    onSave: (String, Double, BirdType, String) -> Unit
 ) {
     val s = LocalStrings.current
     var expanded by remember { mutableStateOf(false) }
@@ -719,7 +719,7 @@ fun UseFeedDialog(
 }
 
 private fun buildEggChartEntries(
-    records: List<EggRecordEntity>,
+    records: List<EggRecord>,
     monthly: Boolean,
     weekPrefix: String = "W",
     localeTag: String = "en"
@@ -731,18 +731,18 @@ private fun buildEggChartEntries(
             cal.timeInMillis = System.currentTimeMillis()
             cal.add(Calendar.DAY_OF_YEAR, -daysAgo)
             val targetMillis = cal.timeInMillis
-            val dayEggs = records.filter { Formatters.isSameDay(it.timestamp, targetMillis) }
-            val cEggs = dayEggs.filter { it.birdType == BirdType.CHICKEN }.sumOf { it.totalCount }.toFloat()
-            val dEggs = dayEggs.filter { it.birdType == BirdType.DUCK }.sumOf { it.totalCount }.toFloat()
+            val dayEggs = records.filter { Formatters.isSameDay(it.eventTimestampMs, targetMillis) }
+            val cEggs = dayEggs.filter { it.parsedBirdType == BirdType.CHICKEN }.sumOf { it.totalCount }.toFloat()
+            val dEggs = dayEggs.filter { it.parsedBirdType == BirdType.DUCK }.sumOf { it.totalCount }.toFloat()
             BarChartEntry(dayFmt.format(Date(targetMillis)), cEggs, dEggs)
         }
     } else {
         (3 downTo 0).map { weekOffset ->
             val end = Formatters.daysAgoMillis(weekOffset * 7 - 1)
             val start = Formatters.daysAgoMillis((weekOffset + 1) * 7 - 1)
-            val weekEggs = records.filter { it.timestamp in start..end }
-            val cEggs = weekEggs.filter { it.birdType == BirdType.CHICKEN }.sumOf { it.totalCount }.toFloat()
-            val dEggs = weekEggs.filter { it.birdType == BirdType.DUCK }.sumOf { it.totalCount }.toFloat()
+            val weekEggs = records.filter { it.eventTimestampMs in start..end }
+            val cEggs = weekEggs.filter { it.parsedBirdType == BirdType.CHICKEN }.sumOf { it.totalCount }.toFloat()
+            val dEggs = weekEggs.filter { it.parsedBirdType == BirdType.DUCK }.sumOf { it.totalCount }.toFloat()
             BarChartEntry("$weekPrefix${4 - weekOffset}", cEggs, dEggs)
         }
     }

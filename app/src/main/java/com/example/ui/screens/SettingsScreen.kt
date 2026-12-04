@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,7 +23,6 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.LockReset
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -58,13 +56,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
-import com.example.data.local.UserEntity
+import com.example.data.model.UserProfile
 import com.example.data.preferences.AppPreferences
-import com.example.data.repository.AuthErrorReason
 import com.example.i18n.AppLanguage
 import com.example.i18n.LocalStrings
 import com.example.ui.components.SectionHeader
@@ -76,16 +72,15 @@ import java.io.FileOutputStream
 
 @Composable
 fun SettingsScreen(
-    user: UserEntity,
+    user: UserProfile,
     preferences: AppPreferences,
     farmState: FarmUiState,
     snackbarHostState: SnackbarHostState,
     onChangeLanguage: (AppLanguage) -> Unit,
     onUpdateProfile: (String, String, String, String?) -> Unit,
-    onChangePassword: (String, String, String, (Boolean, AuthErrorReason?) -> Unit) -> Unit,
-    onUpdatePrivacy: (maskBalances: Boolean?, requireLogin: Boolean?, notifications: Boolean?, thresholdKg: Double?) -> Unit,
-    onSaveLocalSnapshot: () -> Unit,
-    onExportBackupJson: suspend () -> String,
+    onUpdatePrivacy: (maskBalances: Boolean?, notifications: Boolean?, thresholdKg: Double?) -> Unit,
+    onRecordSyncTimestamp: () -> Unit,
+    onExportBackupJson: () -> String,
     onRestoreBackupJson: suspend (String) -> Result<Int>,
     onClearAllFarmData: () -> Unit
 ) {
@@ -93,23 +88,21 @@ fun SettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var fullName by remember(user.id) { mutableStateOf(user.fullName) }
-    var phone by remember(user.id) { mutableStateOf(user.phone) }
-    var farmName by remember(user.id) { mutableStateOf(user.farmName) }
-    var logoPath by remember(user.id, user.farmLogoPath) { mutableStateOf(user.farmLogoPath) }
+    var fullName by remember(user.userId) { mutableStateOf(user.fullName) }
+    var phone by remember(user.userId) { mutableStateOf(user.phone) }
+    var farmName by remember(user.userId) { mutableStateOf(user.farmName) }
+    var logoPath by remember(user.userId, user.farmLogoPath) { mutableStateOf(user.farmLogoPath) }
     var thresholdText by remember(preferences.lowFeedThresholdKg) { mutableStateOf(preferences.lowFeedThresholdKg.toInt().toString()) }
 
-    var showPasswordDialog by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
 
-    // Zero-permission Photo Picker for Farm Logo
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
             scope.launch {
                 runCatching {
-                    val destFile = File(context.filesDir, "farm_logo_${user.id}.jpg")
+                    val destFile = File(context.filesDir, "farm_logo_${user.userId}.jpg")
                     context.contentResolver.openInputStream(uri)?.use { input ->
                         FileOutputStream(destFile).use { output -> input.copyTo(output) }
                     }
@@ -131,7 +124,7 @@ fun SettingsScreen(
                     context.contentResolver.openOutputStream(uri)?.use { out ->
                         out.write(json.toByteArray(Charsets.UTF_8))
                     }
-                    onSaveLocalSnapshot()
+                    onRecordSyncTimestamp()
                 }.onSuccess {
                     snackbarHostState.showSnackbar(s.successSaved)
                 }
@@ -163,7 +156,6 @@ fun SettingsScreen(
     ) {
         item { SectionHeader(title = s.settings) }
 
-        // Language Card
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -188,7 +180,6 @@ fun SettingsScreen(
             }
         }
 
-        // Farm Logo & Profile Card
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -230,6 +221,13 @@ fun SettingsScreen(
                             }
                         }
                     }
+                    if (user.email.isNotBlank()) {
+                        Text(
+                            text = "${s.email}: ${user.email}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     OutlinedTextField(
                         value = farmName,
                         onValueChange = { farmName = it },
@@ -251,30 +249,20 @@ fun SettingsScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = {
-                                onUpdateProfile(fullName, phone, farmName, logoPath)
-                                scope.launch { snackbarHostState.showSnackbar(s.successSaved) }
-                            },
-                            modifier = Modifier.weight(1f).testTag("settings_save_profile_btn")
-                        ) {
-                            Text(s.save)
-                        }
-                        OutlinedButton(
-                            onClick = { showPasswordDialog = true },
-                            modifier = Modifier.weight(1f).testTag("settings_change_password_btn")
-                        ) {
-                            Icon(Icons.Default.LockReset, contentDescription = null)
-                            Spacer(Modifier.width(4.dp))
-                            Text(s.changePassword, maxLines = 1)
-                        }
+                    Button(
+                        onClick = {
+                            onUpdateProfile(fullName, phone, farmName, logoPath)
+                            scope.launch { snackbarHostState.showSnackbar(s.successSaved) }
+                        },
+                        enabled = fullName.isNotBlank() && farmName.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth().testTag("settings_save_profile_btn")
+                    ) {
+                        Text(s.save)
                     }
                 }
             }
         }
 
-        // Offline Storage, Sync & Backup Card
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -284,27 +272,27 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    preferences.lastLocalSnapshotAt?.let { ts ->
+                    preferences.lastSyncedAt?.let { ts ->
                         Text(
-                            text = "${s.localSavedNotice}: ${Formatters.formatDateTime(ts)}",
+                            text = "${s.cloudSyncedNotice}: ${Formatters.formatDateTime(ts)}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
                     FilledTonalButton(
                         onClick = {
-                            onSaveLocalSnapshot()
+                            onRecordSyncTimestamp()
                             scope.launch { snackbarHostState.showSnackbar(s.successSaved) }
                         },
                         modifier = Modifier.fillMaxWidth().testTag("sync_snapshot_btn")
                     ) {
                         Icon(Icons.Default.CloudDone, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
-                        Text(s.syncNowLocal)
+                        Text(s.syncNowCloud)
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
-                            onClick = { backupExportLauncher.launch("IsmailFarm_Backup_${System.currentTimeMillis()}.json") },
+                            onClick = { backupExportLauncher.launch("IsratFarm_Backup_${System.currentTimeMillis()}.json") },
                             modifier = Modifier.weight(1f).testTag("export_backup_btn")
                         ) {
                             Icon(Icons.Default.Backup, contentDescription = null)
@@ -324,7 +312,6 @@ fun SettingsScreen(
             }
         }
 
-        // Privacy & Alert Threshold Settings
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -332,17 +319,12 @@ fun SettingsScreen(
                     SettingsToggleRow(
                         label = s.maskBalances,
                         checked = preferences.maskBalances,
-                        onCheckedChange = { onUpdatePrivacy(it, null, null, null) }
-                    )
-                    SettingsToggleRow(
-                        label = s.requireLoginOnLaunch,
-                        checked = preferences.requireLoginOnLaunch,
-                        onCheckedChange = { onUpdatePrivacy(null, it, null, null) }
+                        onCheckedChange = { onUpdatePrivacy(it, null, null) }
                     )
                     SettingsToggleRow(
                         label = s.enableSystemNotifications,
                         checked = preferences.notificationsEnabled,
-                        onCheckedChange = { onUpdatePrivacy(null, null, it, null) }
+                        onCheckedChange = { onUpdatePrivacy(null, it, null) }
                     )
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
@@ -355,7 +337,7 @@ fun SettingsScreen(
                         )
                         Button(onClick = {
                             val valKg = thresholdText.toDoubleOrNull() ?: 25.0
-                            onUpdatePrivacy(null, null, null, valKg)
+                            onUpdatePrivacy(null, null, valKg)
                             scope.launch { snackbarHostState.showSnackbar(s.successSaved) }
                         }) { Text(s.save) }
                     }
@@ -371,27 +353,6 @@ fun SettingsScreen(
                 }
             }
         }
-    }
-
-    if (showPasswordDialog) {
-        ChangePasswordDialog(
-            onDismiss = { showPasswordDialog = false },
-            onSubmit = { curr, newP, conf ->
-                onChangePassword(curr, newP, conf) { ok, err ->
-                    if (ok) {
-                        showPasswordDialog = false
-                        scope.launch { snackbarHostState.showSnackbar(s.passwordResetSuccess) }
-                    } else {
-                        val msg = when (err) {
-                            AuthErrorReason.PASSWORD_MISMATCH -> s.passwordMismatch
-                            AuthErrorReason.FIELDS_REQUIRED -> s.fieldRequired
-                            else -> s.invalidCredentials
-                        }
-                        scope.launch { snackbarHostState.showSnackbar(msg) }
-                    }
-                }
-            }
-        )
     }
 
     if (showClearConfirm) {
@@ -429,52 +390,4 @@ private fun SettingsToggleRow(
         Spacer(Modifier.width(8.dp))
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
-}
-
-@Composable
-private fun ChangePasswordDialog(
-    onDismiss: () -> Unit,
-    onSubmit: (String, String, String) -> Unit
-) {
-    val s = LocalStrings.current
-    var curr by remember { mutableStateOf("") }
-    var newP by remember { mutableStateOf("") }
-    var conf by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(s.changePassword) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = curr,
-                    onValueChange = { curr = it },
-                    label = { Text(s.currentPassword) },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = newP,
-                    onValueChange = { newP = it },
-                    label = { Text(s.newPassword) },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = conf,
-                    onValueChange = { conf = it },
-                    label = { Text(s.confirmPassword) },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            Button(onClick = { onSubmit(curr, newP, conf) }) { Text(s.save) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(s.cancel) } }
-    )
 }

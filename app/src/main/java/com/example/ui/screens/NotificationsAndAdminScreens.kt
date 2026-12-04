@@ -45,19 +45,16 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.data.local.FarmNotificationEntity
-import com.example.data.local.NotificationType
-import com.example.data.local.UserEntity
-import com.example.data.local.UserRole
-import com.example.data.repository.AdminUserSummary
+import com.example.data.model.FarmNotification
+import com.example.data.model.NotificationType
+import com.example.data.model.UserProfile
+import com.example.data.model.UserRole
 import com.example.i18n.LocalStrings
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.FarmKpiCard
@@ -69,7 +66,8 @@ import com.example.viewmodel.FarmUiState
 
 @Composable
 fun MoreMenuScreen(
-    user: UserEntity,
+    user: UserProfile,
+    isVerifiedAdmin: Boolean,
     unreadNotifications: Int,
     onOpenMedicine: () -> Unit,
     onOpenReports: () -> Unit,
@@ -97,14 +95,17 @@ fun MoreMenuScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(user.farmName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text(listOf(user.fullName, user.phone, user.email).filter { it.isNotBlank() }.distinct().joinToString(" • "), style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            listOf(user.fullName, user.phone, user.email).filter { it.isNotBlank() }.distinct().joinToString(" • "),
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     }
                     Surface(
                         color = MaterialTheme.colorScheme.secondaryContainer,
                         shape = MaterialTheme.shapes.small
                     ) {
                         Text(
-                            text = if (user.role == UserRole.ADMIN) s.roleAdmin else s.roleFarmer,
+                            text = if (isVerifiedAdmin && user.parsedRole == UserRole.ADMIN) s.roleAdmin else s.roleFarmer,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -129,7 +130,7 @@ fun MoreMenuScreen(
                 onClick = onOpenNotifications
             )
         }
-        if (user.role == UserRole.ADMIN) {
+        if (isVerifiedAdmin) {
             item {
                 MoreMenuRow(s.adminDashboard, Icons.Default.AdminPanelSettings, null, "menu_admin", onOpenAdmin)
             }
@@ -188,10 +189,9 @@ fun NotificationsScreen(
     notificationsEnabled: Boolean,
     onRunAlertCheck: (Boolean) -> Unit,
     onMarkAllRead: () -> Unit,
-    onMarkRead: (Long) -> Unit
+    onMarkRead: (String) -> Unit
 ) {
     val s = LocalStrings.current
-    val context = LocalContext.current
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -242,8 +242,8 @@ fun NotificationsScreen(
 }
 
 @Composable
-private fun NotificationRow(notif: FarmNotificationEntity, onClick: () -> Unit) {
-    val icon = when (notif.type) {
+private fun NotificationRow(notif: FarmNotification, onClick: () -> Unit) {
+    val icon = when (notif.parsedType) {
         NotificationType.EGG_REMINDER -> Icons.Default.Egg
         NotificationType.LOW_FEED -> Icons.Default.Grain
         NotificationType.MEDICINE -> Icons.Default.MedicalServices
@@ -252,7 +252,7 @@ private fun NotificationRow(notif: FarmNotificationEntity, onClick: () -> Unit) 
     }
     Card(
         colors = CardDefaults.cardColors(
-            containerColor = if (notif.isRead) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+            containerColor = if (notif.read) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
         ),
         modifier = Modifier.fillMaxWidth().clickable { onClick() }
     ) {
@@ -266,7 +266,7 @@ private fun NotificationRow(notif: FarmNotificationEntity, onClick: () -> Unit) 
                 Text(notif.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Text(notif.message, style = MaterialTheme.typography.bodySmall)
                 Text(
-                    Formatters.formatDateTime(notif.timestamp),
+                    Formatters.formatDateTime(notif.eventTimestampMs),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -277,19 +277,12 @@ private fun NotificationRow(notif: FarmNotificationEntity, onClick: () -> Unit) 
 
 @Composable
 fun AdminDashboardScreen(
-    currentUser: UserEntity,
-    allUsers: List<UserEntity>,
-    summaries: List<AdminUserSummary>,
-    onRefreshSummaries: (List<UserEntity>) -> Unit,
-    onToggleActive: (Long) -> Unit,
-    onToggleRole: (Long) -> Unit,
-    onDeleteUser: (Long) -> Unit
+    currentUser: UserProfile,
+    allUsers: List<UserProfile>,
+    onToggleActive: (String, Boolean) -> Unit,
+    onDeleteUser: (String) -> Unit
 ) {
     val s = LocalStrings.current
-
-    LaunchedEffect(allUsers) {
-        onRefreshSummaries(allUsers)
-    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -308,7 +301,7 @@ fun AdminDashboardScreen(
                 )
                 FarmKpiCard(
                     title = s.activeAccounts,
-                    value = "${allUsers.count { it.isActive }}",
+                    value = "${allUsers.count { it.active }}",
                     icon = Icons.Default.CheckCircle,
                     accentColor = ProfitGreen,
                     modifier = Modifier.weight(1f)
@@ -316,43 +309,63 @@ fun AdminDashboardScreen(
             }
         }
 
-        items(summaries, key = { it.user.id }) { summary ->
-            val u = summary.user
-            val isSelf = u.id == currentUser.id
+        items(allUsers, key = { it.userId }) { u ->
+            val isSelf = u.userId == currentUser.userId
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("${u.fullName} (${u.farmName})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text(listOf(u.phone, u.email).filter { it.isNotBlank() }.joinToString(" • "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                listOf(u.phone, u.email).filter { it.isNotBlank() }.joinToString(" • "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                         Surface(
-                            color = if (u.isActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer,
+                            color = if (u.active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer,
                             shape = MaterialTheme.shapes.small
                         ) {
                             Text(
-                                text = if (u.isActive) s.active else s.disabled,
+                                text = if (u.active) s.active else s.disabled,
                                 style = MaterialTheme.typography.labelSmall,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
                     }
 
-                    Text(
-                        text = "${s.chickens}: ${summary.totalChickens} • ${s.ducks}: ${summary.totalDucks} • ${s.totalSales}: ${Formatters.formatTaka(summary.totalSalesBdt)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${s.chickens}: ${u.summaryTotalChickens} • ${s.ducks}: ${u.summaryTotalDucks} • ${s.totalSales}: ${Formatters.formatTaka(u.summaryTotalSalesBdt)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = MaterialTheme.shapes.small
+                        ) {
+                            Text(
+                                text = if (u.parsedRole == UserRole.ADMIN) s.roleAdmin else s.roleFarmer,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
 
                     if (!isSelf) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { onToggleActive(u.id) }, modifier = Modifier.weight(1f)) {
+                            OutlinedButton(
+                                onClick = { onToggleActive(u.userId, !u.active) },
+                                modifier = Modifier.weight(1f)
+                            ) {
                                 Text(s.toggleStatus, maxLines = 1)
                             }
-                            OutlinedButton(onClick = { onToggleRole(u.id) }, modifier = Modifier.weight(1f)) {
-                                Text(if (u.role == UserRole.ADMIN) s.roleAdmin else s.roleFarmer, maxLines = 1)
-                            }
-                            IconButton(onClick = { onDeleteUser(u.id) }) {
+                            IconButton(onClick = { onDeleteUser(u.userId) }) {
                                 Icon(Icons.Default.DeleteOutline, contentDescription = s.deleteUser, tint = LossRed)
                             }
                         }

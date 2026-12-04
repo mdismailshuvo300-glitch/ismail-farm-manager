@@ -26,7 +26,7 @@ object NotificationHelper {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Ismail Farm Alerts",
+                "Israt Farm Alerts",
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
                 description = "Daily egg, feed stock, vaccine, medicine, and due payment reminders"

@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Ismail Farm Manager"
+rootProject.name = "Israt Farm Manager"
 
 include(":app")
